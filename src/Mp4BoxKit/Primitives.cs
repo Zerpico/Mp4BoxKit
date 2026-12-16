@@ -1,4 +1,6 @@
-﻿namespace Mp4BoxKit;
+﻿using System.Buffers;
+
+namespace Mp4BoxKit;
 
 [Flags]
 public enum SampleFlags
@@ -69,6 +71,15 @@ public enum Fmp4SegmentKind
     Media,
     /// <summary>Trailing whole-file random-access index (mfra). Append after all media parts.</summary>
     Index
+}
+
+/// <summary>Who releases a pooled <see cref="Fmp4Segment"/> buffer.</summary>
+public enum Fmp4SegmentOwnership
+{
+    /// <summary>The writer releases the segment after delivery returns.</summary>
+    Writer,
+    /// <summary>The receiver owns the delivered segment and must dispose it.</summary>
+    Consumer
 }
 
 public enum Fmp4FragmentBoundary
@@ -293,13 +304,32 @@ public sealed class Mp4Sample
 
 /// <summary>
 /// One independently deliverable part of an fMP4 stream: initialization,
-/// media segment, or trailing index.
+/// media segment, or trailing index. Backed by memory rented from
+/// <see cref="MemoryPool{T}"/> and released by <see cref="Dispose"/>.
 /// </summary>
-public sealed class Fmp4Segment
+public sealed class Fmp4Segment : IDisposable
 {
+    private IMemoryOwner<byte>? _owner;
+    private readonly int _length;
+    private int _disposed;
+
     public Fmp4SegmentKind Kind { get; }
     public uint SequenceNumber { get; }
-    public ReadOnlyMemory<byte> Data { get; }
+
+    /// <summary>
+    /// Segment bytes. Valid until the segment is disposed; accessing it after
+    /// disposal throws <see cref="ObjectDisposedException"/>.
+    /// </summary>
+    public ReadOnlyMemory<byte> Data
+    {
+        get
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(Fmp4Segment));
+            var owner = _owner ?? throw new ObjectDisposedException(nameof(Fmp4Segment));
+            return owner.Memory.Slice(0, _length);
+        }
+    }
 
     /// <summary>Byte offset of this part in the concatenated stream.</summary>
     public long Offset { get; }
@@ -325,7 +355,8 @@ public sealed class Fmp4Segment
     internal Fmp4Segment(
         Fmp4SegmentKind kind,
         uint sequenceNumber,
-        byte[] data,
+        IMemoryOwner<byte> owner,
+        int length,
         long offset = 0,
         TrackId referenceTrack = default,
         uint timeScale = 0,
@@ -334,9 +365,10 @@ public sealed class Fmp4Segment
         bool startsWithKeyFrame = false,
         int sampleCount = 0)
     {
+        _owner = owner;
+        _length = length;
         Kind = kind;
         SequenceNumber = sequenceNumber;
-        Data = data;
         Offset = offset;
         ReferenceTrack = referenceTrack;
         TimeScale = timeScale;
@@ -344,5 +376,56 @@ public sealed class Fmp4Segment
         Duration = duration;
         StartsWithKeyFrame = startsWithKeyFrame;
         SampleCount = sampleCount;
+    }
+
+    internal static Fmp4Segment Rent(
+        MemoryPool<byte> pool,
+        int length,
+        Fmp4SegmentKind kind,
+        uint sequenceNumber,
+        long offset = 0,
+        TrackId referenceTrack = default,
+        uint timeScale = 0,
+        long earliestPresentationTime = 0,
+        long duration = 0,
+        bool startsWithKeyFrame = false,
+        int sampleCount = 0)
+    {
+        ArgumentNullException.ThrowIfNull(pool);
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        var owner = pool.Rent(length)
+            ?? throw new InvalidOperationException("Segment buffer pool returned null.");
+        try
+        {
+            if (owner.Memory.Length < length)
+                throw new InvalidOperationException(
+                    "Segment buffer pool returned a buffer smaller than requested.");
+            return new Fmp4Segment(
+                kind, sequenceNumber, owner, length, offset, referenceTrack, timeScale,
+                earliestPresentationTime, duration, startsWithKeyFrame, sampleCount);
+        }
+        catch
+        {
+            owner.Dispose();
+            throw;
+        }
+    }
+
+    internal Span<byte> WritableSpan
+    {
+        get
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(Fmp4Segment));
+            var owner = _owner ?? throw new ObjectDisposedException(nameof(Fmp4Segment));
+            return owner.Memory.Span.Slice(0, _length);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        Interlocked.Exchange(ref _owner, null)?.Dispose();
     }
 }

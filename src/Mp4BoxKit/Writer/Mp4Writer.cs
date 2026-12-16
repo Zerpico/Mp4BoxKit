@@ -16,6 +16,7 @@ namespace Mp4BoxKit;
 public abstract class Mp4Writer : IDisposable, IAsyncDisposable
 {
     private bool _inCallback;
+    private int _disposed;
     protected bool IsCompleted { get; private set; }
     private Exception? _failure;
     private readonly Dictionary<TrackId, long> _lastDecodeTimes = new();
@@ -406,26 +407,55 @@ public abstract class Mp4Writer : IDisposable, IAsyncDisposable
     public abstract void Complete();
     public abstract ValueTask CompleteAsync(CancellationToken cancellationToken = default);
 
+    protected bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    protected void ThrowIfDisposed()
+    {
+        if (IsDisposed)
+            throw new ObjectDisposedException(GetType().Name);
+    }
+
     public void Dispose()
     {
         EnsureNotInCallback();
-        if (!IsCompleted && _failure is null)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        try
         {
-            Complete();
-            MarkCompleted();
+            if (!IsCompleted && _failure is null)
+            {
+                Complete();
+                MarkCompleted();
+            }
         }
-        GC.SuppressFinalize(this);
+        finally
+        {
+            OnDisposing();
+            GC.SuppressFinalize(this);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         EnsureNotInCallback();
-        if (!IsCompleted && _failure is null)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        try
         {
-            await CompleteAsync().ConfigureAwait(false);
-            MarkCompleted();
+            if (!IsCompleted && _failure is null)
+            {
+                await CompleteAsync().ConfigureAwait(false);
+                MarkCompleted();
+            }
         }
-        GC.SuppressFinalize(this);
+        finally
+        {
+            OnDisposing();
+            GC.SuppressFinalize(this);
+        }
+    }
+
+    protected virtual void OnDisposing()
+    {
     }
 
     protected void EnsureTrack(TrackId id)

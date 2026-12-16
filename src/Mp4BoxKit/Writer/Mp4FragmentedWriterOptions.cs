@@ -1,4 +1,6 @@
-﻿namespace Mp4BoxKit;
+﻿using System.Buffers;
+
+namespace Mp4BoxKit;
 
 /// <summary>Options for fragmented MP4 output and segment delivery.</summary>
 public sealed class Mp4FragmentedWriterOptions
@@ -51,4 +53,17 @@ public sealed class Mp4FragmentedWriterOptions
     /// difference
     /// </summary>
     public bool DurationFollowsDts { get; init; }
+
+    /// <summary>
+    /// Pool used for delivered segment buffers. <c>null</c> uses
+    /// <see cref="MemoryPool{T}.Shared"/>.
+    /// </summary>
+    public MemoryPool<byte>? SegmentBufferPool { get; init; }
+
+    /// <summary>
+    /// Who disposes delivered segments. The default lets the writer release
+    /// pooled memory as soon as delivery returns.
+    /// </summary>
+    public Fmp4SegmentOwnership SegmentOwnership { get; init; }
+        = Fmp4SegmentOwnership.Writer;
 }
