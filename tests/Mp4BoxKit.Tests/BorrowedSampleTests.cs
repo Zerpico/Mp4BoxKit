@@ -19,7 +19,7 @@ public sealed class BorrowedSampleTests
         };
 
         using (Mp4FragmentedWriter writer = deliver
-            ? new Mp4FragmentedWriter(new StreamMp4Output(output), options, segments.Add)
+            ? new Mp4FragmentedWriter(new StreamMp4Output(output), segments.Add, options)
             : new Mp4FragmentedWriter(new StreamMp4Output(output), options))
         {
             var track = writer.AddVideo(new VideoTrackOptions(

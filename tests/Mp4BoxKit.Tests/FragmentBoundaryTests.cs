@@ -11,8 +11,11 @@ public sealed class FragmentBoundaryTests
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
-            new Mp4FragmentedWriterOptions(),
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); }))
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
+            new Mp4FragmentedWriterOptions
+            {
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddAudio(new AudioTrackOptions(
                 Codec.Aac, 1, 48_000, CodecConfiguration: TestMedia.Esds));
@@ -37,11 +40,12 @@ public sealed class FragmentBoundaryTests
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
             new Mp4FragmentedWriterOptions
             {
-                TargetFragmentDuration = TimeSpan.FromSeconds(1)
-            },
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); }))
+                TargetFragmentDuration = TimeSpan.FromSeconds(1),
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddAudio(new AudioTrackOptions(
                 Codec.Aac, 1, 48_000, CodecConfiguration: TestMedia.Esds));
@@ -64,12 +68,13 @@ public sealed class FragmentBoundaryTests
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.TargetDuration,
-                TargetFragmentDuration = TimeSpan.FromSeconds(1)
-            },
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); }))
+                TargetFragmentDuration = TimeSpan.FromSeconds(1),
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var video = writer.AddVideo(new VideoTrackOptions(
                 Codec.H264, 16, 16, 90_000, TestMedia.AvcC));
@@ -99,12 +104,13 @@ public sealed class FragmentBoundaryTests
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.TargetDuration,
-                TargetFragmentDuration = TimeSpan.FromSeconds(1)
-            },
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); }))
+                TargetFragmentDuration = TimeSpan.FromSeconds(1),
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var video = writer.AddVideo(new VideoTrackOptions(
                 Codec.H264, 16, 16, 90_000, TestMedia.AvcC));
@@ -135,11 +141,12 @@ public sealed class FragmentBoundaryTests
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
             new Mp4FragmentedWriterOptions
             {
-                FragmentBoundary = Fmp4FragmentBoundary.Manual
-            },
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); }))
+                FragmentBoundary = Fmp4FragmentBoundary.Manual,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             writer.WriteSample(track, new byte[] { 0, 0 }, 0, 0, duration: 1000);
@@ -162,11 +169,12 @@ public sealed class FragmentBoundaryTests
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
             new Mp4FragmentedWriterOptions
             {
-                FragmentBoundary = Fmp4FragmentBoundary.EveryKeyFrame
-            },
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); }))
+                FragmentBoundary = Fmp4FragmentBoundary.EveryKeyFrame,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddVideo(new VideoTrackOptions(
                 Codec.H264, 16, 16, 90_000, TestMedia.AvcC));

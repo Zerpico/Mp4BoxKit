@@ -11,13 +11,14 @@ public sealed class AsyncSinkTests
         using var output = new MemoryStream();
         await using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            sink,
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.Manual,
                 WriteSegmentIndex = true,
-                WriteRandomAccessIndex = true
-            },
-            sink))
+                WriteRandomAccessIndex = true,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             await writer.WriteSampleAsync(
@@ -33,6 +34,8 @@ public sealed class AsyncSinkTests
             sink.Segments.SelectMany(segment => segment.Data.ToArray()).ToArray());
         Assert.Equal(0, sink.Segments[0].Offset);
         Assert.Equal(sink.Segments[0].Data.Length, sink.Segments[1].Offset);
+        foreach (var segment in sink.Segments)
+            segment.Dispose();
     }
 
     [Fact]
@@ -41,11 +44,11 @@ public sealed class AsyncSinkTests
         using var output = new MemoryStream();
         var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(output),
+            new ThrowingSink(),
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.Manual
-            },
-            new ThrowingSink());
+            });
         var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
 
         Assert.Throws<IOException>(() =>

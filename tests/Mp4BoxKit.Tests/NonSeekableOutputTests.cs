@@ -37,11 +37,11 @@ public sealed class NonSeekableOutputTests
         var sink = new RecordingSink();
         await using (var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(nonSeekable),
+            sink,
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.Manual
-            },
-            sink))
+            }))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             await writer.WriteSampleAsync(

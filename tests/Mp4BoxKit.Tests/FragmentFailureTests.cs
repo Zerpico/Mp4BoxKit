@@ -9,8 +9,7 @@ public sealed class FragmentFailureTests
     {
         Mp4FragmentedWriter? writer = null;
         var calls = 0;
-        writer = new Mp4FragmentedWriter(new Mp4FragmentedWriterOptions
-        { WriteRandomAccessIndex = true }, segment =>
+        writer = new Mp4FragmentedWriter(segment =>
     {
         calls++;
         Assert.Throws<InvalidOperationException>(() => writer!.FlushFragment());
@@ -23,7 +22,7 @@ public sealed class FragmentFailureTests
                 new byte[] { 0, 0 },
                 1000,
                 1000));
-    });
+    }, new Mp4FragmentedWriterOptions { WriteRandomAccessIndex = true });
         var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
         writer.WriteSample(track, new byte[] { 0, 0 }, 0, 0, duration: 1000);
         writer.Complete();
@@ -39,8 +38,8 @@ public sealed class FragmentFailureTests
     {
         var output = new FailingOutput(failAt);
         var callbacks = 0;
-        var writer = new Mp4FragmentedWriter(output, new Mp4FragmentedWriterOptions
-        { WriteRandomAccessIndex = true }, _ => callbacks++);
+        var writer = new Mp4FragmentedWriter(output, _ => callbacks++,
+            new Mp4FragmentedWriterOptions { WriteRandomAccessIndex = true });
         var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
         Assert.Throws<IOException>(() =>
         {
@@ -75,14 +74,13 @@ public sealed class FragmentFailureTests
     public void IndexCallbackFailureFaultsWriterWithoutRetry()
     {
         var attempts = 0;
-        var writer = new Mp4FragmentedWriter(new Mp4FragmentedWriterOptions
-        { WriteRandomAccessIndex = true }, segment =>
+        var writer = new Mp4FragmentedWriter(segment =>
     {
         if (segment.Kind != Fmp4SegmentKind.Index)
             return;
         attempts++;
         throw new IOException("Index delivery failed");
-    });
+    }, new Mp4FragmentedWriterOptions { WriteRandomAccessIndex = true });
         var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
         writer.WriteSample(track, new byte[] { 0, 0 }, 0, 0, duration: 1000);
         Assert.Throws<IOException>(() => writer.Complete());
@@ -98,13 +96,13 @@ public sealed class FragmentFailureTests
     public void CallbackFailureFaultsWriterWithoutRetryOnDispose(bool initialization)
     {
         var calls = 0;
-        var writer = new Mp4FragmentedWriter(new Mp4FragmentedWriterOptions
-        { FragmentBoundary = Fmp4FragmentBoundary.Manual }, segment =>
+        var writer = new Mp4FragmentedWriter(segment =>
     {
         calls++;
         if (initialization || segment.Kind == Fmp4SegmentKind.Media)
             throw new IOException("Delivery failed");
-    });
+    }, new Mp4FragmentedWriterOptions
+    { FragmentBoundary = Fmp4FragmentBoundary.Manual });
         var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
         if (initialization)
             Assert.Throws<IOException>(() => writer.WriteSample(track, new byte[] { 0, 0 }, 0, 0));
