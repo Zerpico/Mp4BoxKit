@@ -48,10 +48,6 @@ unsafe class Program
 
         using var writer = new Mp4FragmentedWriter(
             new StreamMp4Output(file),
-            new Mp4FragmentedWriterOptions
-            {
-                FragmentBoundary = Fmp4FragmentBoundary.EveryKeyFrame
-            },
             part =>
             {
                 bytes += part.Data.Length;
@@ -63,6 +59,10 @@ unsafe class Program
                         Thread.Sleep(20);
                     }
                 }
+            },
+            new Mp4FragmentedWriterOptions
+            {
+                FragmentBoundary = Fmp4FragmentBoundary.EveryKeyFrame
             });
 
         // Both streams are shifted by 2 video ticks (80 ms), preserving A/V alignment.

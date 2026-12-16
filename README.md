@@ -21,6 +21,7 @@ units и codec configuration, а на выходе получаете classic MP
 - fragmented MP4 с initialization, media и index частями;
 - `sidx`, `mfra/tfra`, `styp`;
 - синхронный вывод или асинхронный `IFmp4SegmentSink`;
+- сегментные буферы из `MemoryPool<byte>` с владением `Writer`/`Consumer`;
 - H.264/H.265 NAL framing и проверку `avcC`/`hvcC`;
 - AAC-LC с автоматическим `esds` или явной codec configuration;
 - разбор ADTS AAC;
@@ -138,25 +139,59 @@ writer.FlushFragment();
 writer.Complete();
 ```
 
-Для сетевой доставки вместо seekable output передайте `IFmp4SegmentSink`:
+Для сетевой доставки вместо seekable output передайте `IFmp4SegmentSink`.
+По умолчанию (`SegmentOwnership = Writer`) writer сам возвращает буфер сегмента
+в пул после завершения `WriteAsync`, поэтому sink должен использовать `segment.Data`
+только внутри вызова:
 
 ```csharp
 sealed class SegmentSink : IFmp4SegmentSink
 {
-    public ValueTask WriteAsync(Fmp4Segment segment, CancellationToken ct)
+    public ValueTask WriteAsync(Fmp4Segment segment, CancellationToken ct = default)
     {
         // segment.Kind: Initialization, Media или Index
+        // segment.Data валиден только во время этого вызова.
         return SendAsync(segment.Data, ct);
     }
 }
 
-await using var writer = new Mp4FragmentedWriter(options, sink);
+await using var writer = new Mp4FragmentedWriter(
+    sink,
+    new Mp4FragmentedWriterOptions { WriteSegmentIndex = true });
 await writer.WriteSampleAsync(video, accessUnit, pts, dts, flags, ct);
 await writer.CompleteAsync(ct);
 ```
 
-`Fmp4Segment` содержит reference track, timescale, earliest PTS, duration,
-keyframe flag и sample count.
+Если сегменты нужно хранить после возврата из sink (например, в кольцевом буфере
+DASH/HLS), включите `SegmentOwnership = Consumer` и освобождайте сегменты сами:
+
+```csharp
+var options = new Mp4FragmentedWriterOptions
+{
+    SegmentOwnership = Fmp4SegmentOwnership.Consumer,
+    SegmentBufferPool = myPool // необязательно; null => MemoryPool<byte>.Shared
+};
+
+sealed class StoreSink : IFmp4SegmentSink
+{
+    public ValueTask WriteAsync(Fmp4Segment segment, CancellationToken ct = default)
+    {
+        _store.Add(segment); // позже, когда сегмент вытеснен: segment.Dispose()
+        return ValueTask.CompletedTask;
+    }
+}
+
+await using var writer = new Mp4FragmentedWriter(new StoreSink(), options);
+```
+
+`Fmp4Segment` содержит `Kind`, reference track, timescale, earliest PTS, duration,
+keyframe flag и sample count, а также `Data` (`ReadOnlyMemory<byte>`). Все виды
+сегментов (`Initialization`, `Media`, `Index`) используют один и тот же контракт
+владения. После `Dispose()` обращение к `Data` бросает `ObjectDisposedException`.
+
+`writer.InitializationSegment` — заимствованный `ReadOnlyMemory<byte>`, валидный,
+пока жив writer. Если init-сегмент нужен дольше, скопируйте байты или сохраните
+доставленный в sink экземпляр `Fmp4Segment` в режиме `Consumer`.
 
 ## AAC
 

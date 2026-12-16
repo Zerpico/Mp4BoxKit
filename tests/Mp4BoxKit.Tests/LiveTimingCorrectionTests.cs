@@ -8,15 +8,16 @@ public sealed class LiveTimingCorrectionTests
         TimeSpan maxDtsCorrection = default, bool durationFollowsDts = false,
         Fmp4FragmentBoundary boundary = Fmp4FragmentBoundary.EveryKeyFrame) =>
         new(new StreamMp4Output(output),
+            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); },
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = boundary,
                 TargetFragmentDuration = boundary == Fmp4FragmentBoundary.KeyFrameAfterTargetDuration
                     ? TimeSpan.FromSeconds(1) : null,
                 MaxDtsCorrection = maxDtsCorrection,
-                DurationFollowsDts = durationFollowsDts
-            },
-            segment => { if (segment.Kind == Fmp4SegmentKind.Media) media.Add(segment); });
+                DurationFollowsDts = durationFollowsDts,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            });
 
     private static async Task<List<Mp4Sample>> ReadSamples(MemoryStream output)
     {

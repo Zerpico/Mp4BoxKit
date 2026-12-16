@@ -21,8 +21,8 @@ public sealed class SegmentIndexTests
         var options = new Mp4FragmentedWriterOptions
         { WriteRandomAccessIndex = true, WriteSegmentIndex = true };
         using (var writer = withOutput
-            ? new Mp4FragmentedWriter(new StreamMp4Output(output), options, Deliver)
-            : new Mp4FragmentedWriter(options, Deliver))
+            ? new Mp4FragmentedWriter(new StreamMp4Output(output), Deliver, options)
+            : new Mp4FragmentedWriter(Deliver, options))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             for (var i = 0; i < 3; i++)
@@ -78,7 +78,12 @@ public sealed class SegmentIndexTests
         var segments = new List<Fmp4Segment>();
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(new StreamMp4Output(output),
-            new Mp4FragmentedWriterOptions { WriteSegmentIndex = true }, segments.Add))
+            segments.Add,
+            new Mp4FragmentedWriterOptions
+            {
+                WriteSegmentIndex = true,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             writer.WriteSample(track, new byte[] { 0, 0 }, 100, 100, duration: 700);

@@ -313,12 +313,11 @@ public sealed class WriterTests
         var segments = new List<Fmp4Segment>();
         var options = new Mp4FragmentedWriterOptions
         {
-            FragmentBoundary = Fmp4FragmentBoundary.Manual
+            FragmentBoundary = Fmp4FragmentBoundary.Manual,
+            SegmentOwnership = Fmp4SegmentOwnership.Consumer
         };
 
-        using var writer = new Mp4FragmentedWriter(
-            options,
-            segments.Add);
+        using var writer = new Mp4FragmentedWriter(segments.Add, options);
 
         var track = writer.AddVideo(
             new VideoTrackOptions(Codec.H264, 16, 16, CodecConfiguration: TestMedia.AvcC));
@@ -356,10 +355,11 @@ public sealed class WriterTests
         var segments = new List<Fmp4Segment>();
         var options = new Mp4FragmentedWriterOptions
         {
-            FragmentBoundary = Fmp4FragmentBoundary.Manual
+            FragmentBoundary = Fmp4FragmentBoundary.Manual,
+            SegmentOwnership = Fmp4SegmentOwnership.Consumer
         };
 
-        using var writer = new Mp4FragmentedWriter(options, segments.Add);
+        using var writer = new Mp4FragmentedWriter(segments.Add, options);
         var video = writer.AddVideo(
             new VideoTrackOptions(Codec.H264, 1280, 720, 90_000,
                 CodecConfiguration: TestMedia.AvcC));
@@ -439,8 +439,8 @@ public sealed class WriterTests
     private static byte[] CreateMultiTrackInitializationSegment()
     {
         using var writer = new Mp4FragmentedWriter(
-            new Mp4FragmentedWriterOptions { FragmentBoundary = Fmp4FragmentBoundary.Manual },
-            _ => { });
+            _ => { },
+            new Mp4FragmentedWriterOptions { FragmentBoundary = Fmp4FragmentBoundary.Manual });
 
         writer.AddVideo(new VideoTrackOptions(Codec.H264, 1280, 720,
             CodecConfiguration: TestMedia.AvcC));

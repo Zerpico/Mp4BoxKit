@@ -11,11 +11,13 @@ public sealed class SegmentMetadataTests
         var segments = new List<Fmp4Segment>();
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(new StreamMp4Output(output),
+            segments.Add,
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.Manual,
-                WriteRandomAccessIndex = true
-            }, segments.Add))
+                WriteRandomAccessIndex = true,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var video = writer.AddVideo(new VideoTrackOptions(
                 Codec.H264, 16, 16, 90_000, TestMedia.AvcC));
@@ -65,8 +67,12 @@ public sealed class SegmentMetadataTests
         output.Position = 100;
 
         using (var writer = new Mp4FragmentedWriter(new StreamMp4Output(output),
-            new Mp4FragmentedWriterOptions { FragmentBoundary = Fmp4FragmentBoundary.Manual },
-            segments.Add))
+            segments.Add,
+            new Mp4FragmentedWriterOptions
+            {
+                FragmentBoundary = Fmp4FragmentBoundary.Manual,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             writer.WriteSample(track, new byte[] { 0, 1, 65 }, 0, 0, duration: 1000);
@@ -86,12 +92,14 @@ public sealed class SegmentMetadataTests
         var segments = new List<Fmp4Segment>();
         using var output = new MemoryStream();
         using (var writer = new Mp4FragmentedWriter(new StreamMp4Output(output),
+            segments.Add,
             new Mp4FragmentedWriterOptions
             {
                 FragmentBoundary = Fmp4FragmentBoundary.Manual,
                 WriteSegmentIndex = true,
-                WriteSegmentType = false
-            }, segments.Add))
+                WriteSegmentType = false,
+                SegmentOwnership = Fmp4SegmentOwnership.Consumer
+            }))
         {
             var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
             writer.WriteSample(track, new byte[] { 0, 1, 65 }, 0, 0, duration: 1000);

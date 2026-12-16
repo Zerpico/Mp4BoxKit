@@ -12,18 +12,18 @@ public sealed class SegmentMemoryTests(ITestOutputHelper log)
         var audio = await Read(NativeAacTests.Generate(true));
         var delivered = 0;
         using var writer = new Mp4FragmentedWriter(
-            new Mp4FragmentedWriterOptions
-            {
-                FragmentBoundary = Fmp4FragmentBoundary.Manual,
-                MaxFragmentBytes = 1024 * 1024,
-                MaxFragmentSamples = 1000
-            },
             segment =>
             {
                 if (segment.Kind == Fmp4SegmentKind.Media)
                 {
                     delivered++;
                 }
+            },
+            new Mp4FragmentedWriterOptions
+            {
+                FragmentBoundary = Fmp4FragmentBoundary.Manual,
+                MaxFragmentBytes = 1024 * 1024,
+                MaxFragmentSamples = 1000
             });
 
         var v = (VideoTrackInfo)video.Info;

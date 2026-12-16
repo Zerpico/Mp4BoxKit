@@ -9,18 +9,18 @@ public sealed class FragmentMemoryTests
     {
         var segments = 0;
         using var writer = new Mp4FragmentedWriter(
-            new Mp4FragmentedWriterOptions
-            {
-                FragmentBoundary = Fmp4FragmentBoundary.Manual,
-                MaxFragmentBytes = 6,
-                MaxFragmentSamples = 2
-            },
             segment =>
             {
                 if (segment.Kind == Fmp4SegmentKind.Media)
                 {
                     segments++;
                 }
+            },
+            new Mp4FragmentedWriterOptions
+            {
+                FragmentBoundary = Fmp4FragmentBoundary.Manual,
+                MaxFragmentBytes = 6,
+                MaxFragmentSamples = 2
             });
         var track = writer.AddSubtitle(new SubtitleTrackOptions(Codec.Tx3g));
         for (var i = 0; i < 2000; i++)
