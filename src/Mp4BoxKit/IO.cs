@@ -15,7 +15,10 @@ public interface IMp4Output
 /// <summary>
 /// Asynchronous destination for fragmented MP4 parts. A sink can write
 /// initialization, media and index parts directly to a network or other
-/// asynchronous transport without an intermediate file.
+/// asynchronous transport without an intermediate file. The segment is only
+/// valid during <see cref="WriteAsync"/> when ownership is
+/// <see cref="Fmp4SegmentOwnership.Writer"/>; with
+/// <see cref="Fmp4SegmentOwnership.Consumer"/> the sink must dispose it when done.
 /// </summary>
 public interface IFmp4SegmentSink
 {

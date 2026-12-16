@@ -1,4 +1,5 @@
-﻿using Mp4BoxKit.Boxes;
+﻿using System.Buffers;
+using Mp4BoxKit.Boxes;
 using Mp4BoxKit.Boxes.Fragmented;
 using Mp4BoxKit.Writer.Fragments;
 using Mp4BoxKit.Writer.Initialization;
@@ -10,7 +11,8 @@ namespace Mp4BoxKit;
 public sealed class Mp4FragmentedWriter : Mp4Writer
 {
     private bool _headerWritten;
-    private byte[]? _initializationSegment;
+    private IMemoryOwner<byte>? _initializationSegmentOwner;
+    private int _initializationSegmentLength;
     private readonly FragmentSampleBuffer _pending = new();
     private FragmentBoundaryPolicy _boundaryPolicy = null!;
     private uint _sequence = 1;
@@ -18,34 +20,55 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
     private readonly IFmp4SegmentSink? _sink;
     private readonly RandomAccessIndexWriter _randomAccess = new();
     private readonly Mp4FragmentedWriterOptions _options;
+    private readonly MemoryPool<byte> _bufferPool;
+    private readonly Fmp4SegmentOwnership _segmentOwnership;
     private long _bytesWritten;
 
     private Mp4FragmentedWriterOptions Options => _options;
 
-    public Mp4FragmentedWriter(IMp4Output output, Mp4FragmentedWriterOptions? options = null,
-        Action<Fmp4Segment>? segmentReady = null) : base(output)
+    public Mp4FragmentedWriter(IMp4Output output, Mp4FragmentedWriterOptions? options = null)
+        : this(output, options, null, null)
+    {
+    }
+
+    public Mp4FragmentedWriter(IMp4Output output, Action<Fmp4Segment> segmentReady,
+        Mp4FragmentedWriterOptions? options = null)
+        : this(output, options,
+            segmentReady ?? throw new ArgumentNullException(nameof(segmentReady)), null)
+    {
+    }
+
+    public Mp4FragmentedWriter(IMp4Output output, IFmp4SegmentSink sink,
+        Mp4FragmentedWriterOptions? options = null)
+        : this(output, options, null,
+            sink ?? throw new ArgumentNullException(nameof(sink)))
+    {
+    }
+
+    public Mp4FragmentedWriter(Action<Fmp4Segment> segmentReady,
+        Mp4FragmentedWriterOptions? options = null)
+        : this(new DiscardingMp4Output(), segmentReady, options)
+    {
+    }
+
+    public Mp4FragmentedWriter(IFmp4SegmentSink sink,
+        Mp4FragmentedWriterOptions? options = null)
+        : this(new DiscardingMp4Output(), sink, options)
+    {
+    }
+
+    private Mp4FragmentedWriter(IMp4Output output, Mp4FragmentedWriterOptions? options,
+        Action<Fmp4Segment>? segmentReady, IFmp4SegmentSink? sink) : base(output)
     {
         _options = options ?? new();
+        if (Options.SegmentOwnership is not (Fmp4SegmentOwnership.Writer or Fmp4SegmentOwnership.Consumer))
+            throw new ArgumentOutOfRangeException(nameof(Options.SegmentOwnership),
+                "SegmentOwnership must be Writer or Consumer.");
+        _bufferPool = Options.SegmentBufferPool ?? MemoryPool<byte>.Shared;
+        _segmentOwnership = Options.SegmentOwnership;
         _segmentReady = segmentReady;
+        _sink = sink;
         Initialize();
-    }
-
-    public Mp4FragmentedWriter(IMp4Output output, Mp4FragmentedWriterOptions? options,
-        IFmp4SegmentSink sink) : base(output)
-    {
-        _options = options ?? new();
-        _sink = sink ?? throw new ArgumentNullException(nameof(sink));
-        Initialize();
-    }
-
-    public Mp4FragmentedWriter(Mp4FragmentedWriterOptions? options, Action<Fmp4Segment> segmentReady)
-        : this(new DiscardingMp4Output(), options, segmentReady)
-    {
-    }
-
-    public Mp4FragmentedWriter(Mp4FragmentedWriterOptions? options, IFmp4SegmentSink sink)
-        : this(new DiscardingMp4Output(), options, sink)
-    {
     }
 
     private void Initialize()
@@ -72,13 +95,50 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         }
     }
 
-    /// <summary>Returns the initialization segment generated once for this writer.</summary>
+    /// <summary>
+    /// Returns the initialization segment generated once for this writer.
+    /// The returned memory is owned by the writer and is valid until the writer is disposed.
+    /// </summary>
     public ReadOnlyMemory<byte> InitializationSegment
     {
         get
         {
+            ThrowIfDisposed();
             EnsureHeader();
-            return _initializationSegment!;
+            var owner = _initializationSegmentOwner
+                ?? throw new InvalidOperationException("Initialization segment is not available.");
+            return owner.Memory.Slice(0, _initializationSegmentLength);
+        }
+    }
+
+    private IMemoryOwner<byte> RentInitializationBuffer(int length)
+    {
+        var owner = _bufferPool.Rent(length)
+            ?? throw new InvalidOperationException("Segment buffer pool returned null.");
+        if (owner.Memory.Length < length)
+        {
+            owner.Dispose();
+            throw new InvalidOperationException(
+                "Segment buffer pool returned a buffer smaller than requested.");
+        }
+        return owner;
+    }
+
+    private Fmp4Segment CreateInitializationSegmentCopy(long offset)
+    {
+        var source = _initializationSegmentOwner
+            ?? throw new InvalidOperationException("Initialization segment is not available.");
+        var segment = Fmp4Segment.Rent(
+            _bufferPool, _initializationSegmentLength, Fmp4SegmentKind.Initialization, 0, offset);
+        try
+        {
+            source.Memory.Span.Slice(0, _initializationSegmentLength).CopyTo(segment.WritableSpan);
+            return segment;
+        }
+        catch
+        {
+            segment.Dispose();
+            throw;
         }
     }
 
@@ -88,15 +148,20 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
             return;
         EnsureWritable();
         LockTracks();
-        _initializationSegment = InitializationSegmentWriter.Serialize(TrackList);
+        var bytes = InitializationSegmentWriter.Serialize(TrackList);
+        var owner = RentInitializationBuffer(bytes.Length);
+        bytes.CopyTo(owner.Memory.Span);
+        _initializationSegmentOwner = owner;
+        _initializationSegmentLength = bytes.Length;
+        var memory = owner.Memory.Slice(0, bytes.Length);
         var offset = _bytesWritten;
         try
         {
-            Output.Write(_initializationSegment);
-            _bytesWritten = checked(_bytesWritten + _initializationSegment.Length);
+            Output.Write(memory.Span);
+            _bytesWritten = checked(_bytesWritten + memory.Length);
             _headerWritten = true;
-            Deliver(new Fmp4Segment(
-                Fmp4SegmentKind.Initialization, 0, _initializationSegment, offset));
+            if (_sink is not null || _segmentReady is not null)
+                Deliver(CreateInitializationSegmentCopy(offset));
         }
         catch (Exception error)
         {
@@ -113,16 +178,21 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         cancellationToken.ThrowIfCancellationRequested();
         EnsureWritable();
         LockTracks();
-        _initializationSegment = InitializationSegmentWriter.Serialize(TrackList);
+        var bytes = InitializationSegmentWriter.Serialize(TrackList);
+        var owner = RentInitializationBuffer(bytes.Length);
+        bytes.CopyTo(owner.Memory.Span);
+        _initializationSegmentOwner = owner;
+        _initializationSegmentLength = bytes.Length;
+        var memory = owner.Memory.Slice(0, bytes.Length);
         var offset = _bytesWritten;
         try
         {
-            await Output.WriteAsync(_initializationSegment, cancellationToken).ConfigureAwait(false);
-            _bytesWritten = checked(_bytesWritten + _initializationSegment.Length);
+            await Output.WriteAsync(memory, cancellationToken).ConfigureAwait(false);
+            _bytesWritten = checked(_bytesWritten + memory.Length);
             _headerWritten = true;
-            await DeliverAsync(new Fmp4Segment(
-                Fmp4SegmentKind.Initialization, 0, _initializationSegment, offset),
-                cancellationToken).ConfigureAwait(false);
+            if (_sink is not null || _segmentReady is not null)
+                await DeliverAsync(CreateInitializationSegmentCopy(offset), cancellationToken)
+                    .ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -130,6 +200,15 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
             _pending.Clear();
             throw;
         }
+    }
+
+    protected override void OnDisposing()
+    {
+        _pending.Clear();
+        var owner = Interlocked.Exchange(ref _initializationSegmentOwner, null);
+        _initializationSegmentLength = 0;
+        owner?.Dispose();
+        base.OnDisposing();
     }
 
     public override void WriteSample(TrackId track, ReadOnlySpan<byte> data,
@@ -237,17 +316,27 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         FlushFragment();
         if (Options.WriteRandomAccessIndex)
         {
+            Fmp4Segment? segment = null;
             try
             {
                 var index = _randomAccess.Serialize();
                 var offset = _bytesWritten;
-                Output.Write(index);
+                if (_sink is null && _segmentReady is null)
+                {
+                    Output.Write(index);
+                }
+                else
+                {
+                    segment = CreateIndexSegment(index, _sequence, offset);
+                    Output.Write(segment.Data.Span);
+                }
                 _bytesWritten = checked(_bytesWritten + index.Length);
-                Deliver(new Fmp4Segment(
-                    Fmp4SegmentKind.Index, _sequence, index, offset));
+                if (segment is not null)
+                    Deliver(segment);
             }
             catch (Exception error)
             {
+                segment?.Dispose();
                 MarkFaulted(error);
                 throw;
             }
@@ -264,23 +353,48 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         await FlushFragmentAsync(cancellationToken).ConfigureAwait(false);
         if (Options.WriteRandomAccessIndex)
         {
+            Fmp4Segment? segment = null;
             try
             {
                 var index = _randomAccess.Serialize();
                 var offset = _bytesWritten;
-                await Output.WriteAsync(index, cancellationToken).ConfigureAwait(false);
+                if (_sink is null && _segmentReady is null)
+                {
+                    await Output.WriteAsync(index, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    segment = CreateIndexSegment(index, _sequence, offset);
+                    await Output.WriteAsync(segment.Data, cancellationToken).ConfigureAwait(false);
+                }
                 _bytesWritten = checked(_bytesWritten + index.Length);
-                await DeliverAsync(new Fmp4Segment(
-                    Fmp4SegmentKind.Index, _sequence, index, offset),
-                    cancellationToken).ConfigureAwait(false);
+                if (segment is not null)
+                    await DeliverAsync(segment, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error)
             {
+                segment?.Dispose();
                 MarkFaulted(error);
                 throw;
             }
         }
         MarkCompleted();
+    }
+
+    private Fmp4Segment CreateIndexSegment(byte[] index, uint sequence, long offset)
+    {
+        var segment = Fmp4Segment.Rent(
+            _bufferPool, index.Length, Fmp4SegmentKind.Index, sequence, offset);
+        try
+        {
+            index.CopyTo(segment.WritableSpan);
+            return segment;
+        }
+        catch
+        {
+            segment.Dispose();
+            throw;
+        }
     }
 
     public void FlushFragment()
@@ -298,6 +412,7 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         }
         catch (Exception error)
         {
+            prepared.Segment?.Dispose();
             MarkFaulted(error);
             _pending.Clear();
             throw;
@@ -320,6 +435,7 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         }
         catch (Exception error)
         {
+            prepared.Segment?.Dispose();
             MarkFaulted(error);
             _pending.Clear();
             throw;
@@ -328,9 +444,9 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
 
     private void WritePrepared(PreparedFragment prepared)
     {
-        if (prepared.Data is { } data)
+        if (prepared.Segment is { } segment)
         {
-            Output.Write(data);
+            Output.Write(segment.Data.Span);
             return;
         }
 
@@ -346,9 +462,9 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
         PreparedFragment prepared,
         CancellationToken cancellationToken)
     {
-        if (prepared.Data is { } data)
+        if (prepared.Segment is { } segment)
         {
-            await Output.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+            await Output.WriteAsync(segment.Data, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -443,26 +559,14 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
             }
         }
 
-        byte[]? data = null;
         Fmp4Segment? segment = null;
         if (_sink is not null || _segmentReady is not null)
         {
-            data = new byte[totalLength];
-            prefix.CopyTo(data, 0);
-            moof.CopyTo(data, prefix.Length);
-            mdatHeader.CopyTo(data, prefix.Length + moof.Length);
-            var position = prefix.Length + moof.Length + 8;
-            foreach (var samples in _pending.Tracks)
-                foreach (var sample in samples)
-                {
-                    sample.Data.CopyTo(data.AsSpan(position));
-                    position += sample.Data.Length;
-                }
-
-            segment = new Fmp4Segment(
+            segment = Fmp4Segment.Rent(
+                _bufferPool,
+                totalLength,
                 Fmp4SegmentKind.Media,
                 sequence,
-                data,
                 segmentOffset,
                 reference.Id,
                 reference.TimeScale,
@@ -470,10 +574,29 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
                 duration,
                 startsWithKeyFrame,
                 _pending.SampleCount);
+            try
+            {
+                var destination = segment.WritableSpan;
+                prefix.CopyTo(destination);
+                moof.CopyTo(destination.Slice(prefix.Length));
+                mdatHeader.CopyTo(destination.Slice(prefix.Length + moof.Length));
+                var position = prefix.Length + moof.Length + 8;
+                foreach (var samples in _pending.Tracks)
+                    foreach (var sample in samples)
+                    {
+                        sample.Data.CopyTo(destination.Slice(position));
+                        position += sample.Data.Length;
+                    }
+            }
+            catch
+            {
+                segment.Dispose();
+                throw;
+            }
         }
 
         return new PreparedFragment(
-            prefix, moof, mdatHeader, data, segment, entries, totalLength);
+            prefix, moof, mdatHeader, segment, entries, totalLength);
     }
 
     private MediaTrackInfo SelectReferenceTrack()
@@ -502,32 +625,55 @@ public sealed class Mp4FragmentedWriter : Mp4Writer
 
     private void Deliver(Fmp4Segment segment)
     {
-        if (_sink is null)
+        var delivered = false;
+        try
         {
-            DeliverSegment(_segmentReady, segment);
-            return;
+            if (_sink is null)
+            {
+                DeliverSegment(_segmentReady, segment);
+            }
+            else
+            {
+                DeliverSegmentAsync(_sink, segment, CancellationToken.None)
+                    .AsTask().GetAwaiter().GetResult();
+            }
+            delivered = true;
         }
-
-        DeliverSegmentAsync(_sink, segment, CancellationToken.None)
-            .AsTask().GetAwaiter().GetResult();
+        finally
+        {
+            if (!delivered || _segmentOwnership == Fmp4SegmentOwnership.Writer ||
+                (_sink is null && _segmentReady is null))
+                segment.Dispose();
+        }
     }
 
     private async ValueTask DeliverAsync(Fmp4Segment segment, CancellationToken cancellationToken)
     {
-        if (_sink is null)
+        var delivered = false;
+        try
         {
-            DeliverSegment(_segmentReady, segment);
-            return;
+            if (_sink is null)
+            {
+                DeliverSegment(_segmentReady, segment);
+            }
+            else
+            {
+                await DeliverSegmentAsync(_sink, segment, cancellationToken).ConfigureAwait(false);
+            }
+            delivered = true;
         }
-
-        await DeliverSegmentAsync(_sink, segment, cancellationToken).ConfigureAwait(false);
+        finally
+        {
+            if (!delivered || _segmentOwnership == Fmp4SegmentOwnership.Writer ||
+                (_sink is null && _segmentReady is null))
+                segment.Dispose();
+        }
     }
 
     private sealed record PreparedFragment(
         byte[] Prefix,
         byte[] Moof,
         byte[] MdatHeader,
-        byte[]? Data,
         Fmp4Segment? Segment,
         IReadOnlyList<RandomAccessEntry> IndexEntries,
         int TotalLength);
